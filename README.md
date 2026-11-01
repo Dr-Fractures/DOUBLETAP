@@ -29,7 +29,7 @@ Selections use single letters (a, b, c...) for fast input, rolls over to numbers
 ## Installation
 
 ```bash
-git clone https://github.com/AmpedGH/doubletap.git
+git clone https://github.com/Dr-Fractures/DOUBLETAP
 cd doubletap
 chmod +x install.sh
 sudo ./install.sh
