@@ -30,7 +30,7 @@ Selections use single letters (a, b, c...) for fast input, rolls over to numbers
 
 ```bash
 git clone https://github.com/Dr-Fractures/DOUBLETAP
-cd doubletap
+cd DOUBLETAP
 chmod +x install.sh
 sudo ./install.sh
 ```
