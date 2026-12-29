@@ -287,8 +287,15 @@ select_target_ap() {
         exit 1
     fi
 
+    # Sort by signal strength (PWR), closest first, furthest last. airodump-ng reports
+    # power as negative dBm — closer to 0 means a stronger signal, i.e. a closer device.
+    mapfile -t ap_lines < <(printf '%s\n' "${ap_lines[@]}" \
+        | awk -F', ' '{power=$9+0; print power"\t"$0}' \
+        | sort -t $'\t' -k1,1rn \
+        | cut -f2-)
+
     echo
-    info "Discovered access points:"
+    info "Discovered access points (closest first):"
     printf "  ${C_DIM}%-4s %-19s %-4s %-5s %-30s %s${C_RESET}\n" "#" "BSSID" "CH" "PWR" "ESSID" "OUI"
 
     declare -gA AP_MAP_BSSID
@@ -340,16 +347,24 @@ select_target_client() {
 
     mapfile -t station_lines < <(tr -d '\r' < "$csv_file" | sed -n '/^Station MAC/,$p' | sed '1d' | sed '/^$/d')
 
+    # Sort by signal strength (PWR), closest first, furthest last. airodump-ng reports
+    # power as negative dBm — closer to 0 means a stronger signal, i.e. a closer device.
+    mapfile -t station_lines < <(printf '%s\n' "${station_lines[@]}" \
+        | awk -F', ' '{power=$4+0; print power"\t"$0}' \
+        | sort -t $'\t' -k1,1rn \
+        | cut -f2-)
+
     echo
-    info "Connected clients (or type 'all' to target the broadcast address / all clients):"
-    printf "  ${C_DIM}%-4s %-19s %s${C_RESET}\n" "#" "Station MAC" "OUI"
+    info "Connected clients (closest first; or type 'all' to target the broadcast address / all clients):"
+    printf "  ${C_DIM}%-4s %-19s %-5s %s${C_RESET}\n" "#" "Station MAC" "PWR" "OUI"
 
     declare -gA CLIENT_MAP
     local idx=1
     local matched=0
     for line in "${station_lines[@]}"; do
-        local sta_mac assoc_bssid label oui
+        local sta_mac assoc_bssid power label oui
         sta_mac=$(echo "$line" | awk -F', ' '{print $1}' | xargs)
+        power=$(echo "$line" | awk -F', ' '{print $4}' | xargs)
         assoc_bssid=$(echo "$line" | awk -F', ' '{print $6}' | xargs)
 
         [[ -z "$sta_mac" ]] && continue
@@ -357,7 +372,7 @@ select_target_client() {
 
         oui=$(oui_lookup "$sta_mac")
         label=$(idx_to_label "$idx")
-        printf "  ${C_AMBER}%-4s${C_RESET} ${C_TEAL_B}%-19s${C_RESET} ${C_LIME}%s${C_RESET}\n" "$label" "$sta_mac" "$oui"
+        printf "  ${C_AMBER}%-4s${C_RESET} ${C_TEAL_B}%-19s${C_RESET} %-5s ${C_LIME}%s${C_RESET}\n" "$label" "$sta_mac" "$power" "$oui"
         CLIENT_MAP[$label]="$sta_mac"
         matched=1
         ((idx++))
@@ -368,12 +383,13 @@ select_target_client() {
     if [[ "$matched" -eq 0 ]]; then
         warn "No stations matched by BSSID field — showing all stations seen during focused scan."
         for line in "${station_lines[@]}"; do
-            local sta_mac label oui
+            local sta_mac power label oui
             sta_mac=$(echo "$line" | awk -F', ' '{print $1}' | xargs)
+            power=$(echo "$line" | awk -F', ' '{print $4}' | xargs)
             [[ -z "$sta_mac" ]] && continue
             oui=$(oui_lookup "$sta_mac")
             label=$(idx_to_label "$idx")
-            printf "  ${C_AMBER}%-4s${C_RESET} ${C_TEAL_B}%-19s${C_RESET} ${C_LIME}%s${C_RESET}\n" "$label" "$sta_mac" "$oui"
+            printf "  ${C_AMBER}%-4s${C_RESET} ${C_TEAL_B}%-19s${C_RESET} %-5s ${C_LIME}%s${C_RESET}\n" "$label" "$sta_mac" "$power" "$oui"
             CLIENT_MAP[$label]="$sta_mac"
             ((idx++))
         done
