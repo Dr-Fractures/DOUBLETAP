@@ -195,9 +195,11 @@ select_band() {
 
 # Runs airodump-ng in background (always with its own screen output suppressed), writes CSV,
 # and waits for the user to press Enter (blank input) to stop. While running, a background
-# ticker polls the CSV and prints newly discovered items right here, in this same window,
-# instead of switching over to airodump-ng's own full-screen table.
-# $1 = prefix, $2 = ticker type: "ap" (new SSIDs) or "client" (new station MACs)
+# ticker polls the CSV and prints discovered items right here, in this same window, instead
+# of switching over to airodump-ng's own full-screen table. Each device gets an initial
+# discovery line, then a follow-up "~" line any time its PWR (signal strength) or frame
+# count changes, so you can watch signal/activity live without leaving this view.
+# $1 = prefix, $2 = ticker type: "ap" (SSIDs) or "client" (station MACs)
 # remaining args = extra airodump-ng args
 run_scan() {
     local prefix="$1"
@@ -218,33 +220,58 @@ run_scan() {
 
     (
         declare -A seen
+        declare -A last_power
+        declare -A last_data
         while true; do
             local csv_file
             csv_file=$(ls -t "${prefix}"-*.csv 2>/dev/null | head -n1)
             if [[ -n "$csv_file" && -f "$csv_file" ]]; then
                 if [[ "$ticker_type" == "ap" ]]; then
                     while IFS= read -r line; do
-                        local bssid essid
+                        local bssid essid power beacons data oui
                         bssid=$(echo "$line" | awk -F', ' '{print $1}' | xargs)
+                        power=$(echo "$line" | awk -F', ' '{print $9}' | xargs)
+                        beacons=$(echo "$line" | awk -F', ' '{print $10}' | xargs)
+                        data=$(echo "$line" | awk -F', ' '{print $11}' | xargs)
                         essid=$(echo "$line" | awk -F', ' '{print $14}' | xargs)
                         [[ -z "$bssid" ]] && continue
                         [[ -z "$essid" ]] && continue
-                        [[ -n "${seen[$bssid]:-}" ]] && continue
-                        seen[$bssid]=1
-                        local oui
-                        oui=$(oui_lookup "$bssid")
-                        echo -e "  ${C_WHITE}${essid}${C_RESET}  ${C_LIME}[${oui}]${C_RESET}"
+
+                        if [[ -z "${seen[$bssid]:-}" ]]; then
+                            seen[$bssid]=1
+                            last_power[$bssid]="$power"
+                            last_data[$bssid]="$beacons:$data"
+                            oui=$(oui_lookup "$bssid")
+                            printf "  ${C_WHITE}%s${C_RESET}  ${C_LIME}[%s]${C_RESET}  ${C_DIM}PWR:${C_RESET}%s ${C_DIM}Beacons:${C_RESET}%s ${C_DIM}Data:${C_RESET}%s\n" \
+                                "$essid" "$oui" "$power" "$beacons" "$data"
+                        elif [[ "$power" != "${last_power[$bssid]}" || "$beacons:$data" != "${last_data[$bssid]}" ]]; then
+                            last_power[$bssid]="$power"
+                            last_data[$bssid]="$beacons:$data"
+                            printf "  ${C_AMBER}~${C_RESET} %s  ${C_DIM}PWR:${C_RESET}%s ${C_DIM}Beacons:${C_RESET}%s ${C_DIM}Data:${C_RESET}%s\n" \
+                                "$essid" "$power" "$beacons" "$data"
+                        fi
                     done < <(tr -d '\r' < "$csv_file" | sed -n '/^BSSID/,/^$/p' | sed '1d;$d' | sed '/^$/d')
                 elif [[ "$ticker_type" == "client" ]]; then
                     while IFS= read -r line; do
-                        local sta_mac
+                        local sta_mac power packets oui
                         sta_mac=$(echo "$line" | awk -F', ' '{print $1}' | xargs)
+                        power=$(echo "$line" | awk -F', ' '{print $4}' | xargs)
+                        packets=$(echo "$line" | awk -F', ' '{print $5}' | xargs)
                         [[ -z "$sta_mac" ]] && continue
-                        [[ -n "${seen[$sta_mac]:-}" ]] && continue
-                        seen[$sta_mac]=1
-                        local oui
-                        oui=$(oui_lookup "$sta_mac")
-                        echo -e "  ${C_RED}${sta_mac}${C_RESET}  ${C_LIME}[${oui}]${C_RESET}"
+
+                        if [[ -z "${seen[$sta_mac]:-}" ]]; then
+                            seen[$sta_mac]=1
+                            last_power[$sta_mac]="$power"
+                            last_data[$sta_mac]="$packets"
+                            oui=$(oui_lookup "$sta_mac")
+                            printf "  ${C_RED}%s${C_RESET}  ${C_LIME}[%s]${C_RESET}  ${C_DIM}PWR:${C_RESET}%s ${C_DIM}Frames:${C_RESET}%s\n" \
+                                "$sta_mac" "$oui" "$power" "$packets"
+                        elif [[ "$power" != "${last_power[$sta_mac]}" || "$packets" != "${last_data[$sta_mac]}" ]]; then
+                            last_power[$sta_mac]="$power"
+                            last_data[$sta_mac]="$packets"
+                            printf "  ${C_AMBER}~${C_RESET} %s  ${C_DIM}PWR:${C_RESET}%s ${C_DIM}Frames:${C_RESET}%s\n" \
+                                "$sta_mac" "$power" "$packets"
+                        fi
                     done < <(tr -d '\r' < "$csv_file" | sed -n '/^Station MAC/,$p' | sed '1d' | sed '/^$/d')
                 fi
             fi
